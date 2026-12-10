@@ -20,13 +20,13 @@ jobs:
     - name: Extrair Projeto
       run: unzip SMBVanilla_Project.zip -d projeto
 
-    - name: Substituir o main.cpp falso pelo original do Mario
+    - name: Substituir main.cpp falso pelo original
       run: |
-        # 1. Deleta o main.cpp falso que está causando os erros do MeuApp
-        rm -f projeto/com.infinix.smbvanilla/app/jni/src/main.cpp
-        
-        # 2. Baixa o main.cpp oficial do SMB-Vanilla direto do GitHub e coloca no lugar
-        curl -L -o projeto/com.infinix.smbvanilla/app/jni/src/main.cpp https://raw.githubusercontent.com/nukep/SMB-Vanilla/master/src/main_sdl.cpp
+        cd projeto/com.infinix.smbvanilla
+        # Remove o arquivo com erro 404
+        rm -f app/jni/src/main.cpp
+        # Baixa o arquivo original correto (main_sdl.c)
+        curl -L -o app/jni/src/main.cpp https://raw.githubusercontent.com/nukep/SMB-Vanilla/main/src/main_sdl.c
 
     - name: Limpar configuracoes e compilar
       run: |
