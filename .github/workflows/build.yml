@@ -20,14 +20,19 @@ jobs:
     - name: Extrair Projeto
       run: unzip SMBVanilla_Project.zip -d projeto
 
-    - name: Substituir main.cpp falso pelo original
+    - name: Baixar código original completo e substituir
       run: |
-        cd projeto/com.infinix.smbvanilla
-        # 1. Remove o arquivo falso com erro 404
-        rm -f app/jni/src/main.cpp
+        # 1. Baixa o repositório oficial inteiro
+        git clone https://github.com/nukep/SMB-Vanilla.git repo_original
         
-        # 2. Baixa o arquivo verdadeiro usando o link RAW correto que você achou
-        curl -f -L -o app/jni/src/main.cpp https://raw.githubusercontent.com/nukep/SMB-Vanilla/main/src/platform/main_sdl.c
+        cd projeto/com.infinix.smbvanilla
+        
+        # 2. Apaga a pasta src incompleta que o apkfast criou e coloca a original inteira
+        rm -rf app/jni/src
+        cp -r ../../repo_original/src app/jni/
+        
+        # 3. Renomeia o main_sdl.c para main.cpp (que é o nome que o Android.mk espera)
+        mv app/jni/src/platform/main_sdl.c app/jni/src/main.cpp
 
     - name: Limpar configuracoes e compilar
       run: |
