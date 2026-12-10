@@ -23,10 +23,11 @@ jobs:
     - name: Substituir main.cpp falso pelo original
       run: |
         cd projeto/com.infinix.smbvanilla
-        # Remove o arquivo com erro 404
+        # 1. Remove o arquivo falso com erro 404
         rm -f app/jni/src/main.cpp
-        # Baixa o arquivo original correto (main_sdl.c)
-        curl -L -o app/jni/src/main.cpp https://raw.githubusercontent.com/nukep/SMB-Vanilla/main/src/main_sdl.c
+        
+        # 2. Baixa o arquivo verdadeiro usando o link RAW correto que você achou
+        curl -f -L -o app/jni/src/main.cpp https://raw.githubusercontent.com/nukep/SMB-Vanilla/main/src/platform/main_sdl.c
 
     - name: Limpar configuracoes e compilar
       run: |
