@@ -20,25 +20,20 @@ jobs:
     - name: Extrair Projeto
       run: unzip SMBVanilla_Project.zip -d projeto
 
-    - name: Limpar Arquivos Fantasmas
+    - name: Substituir o main.cpp falso pelo original do Mario
       run: |
-        cd projeto/com.infinix.smbvanilla
+        # 1. Deleta o main.cpp falso que está causando os erros do MeuApp
+        rm -f projeto/com.infinix.smbvanilla/app/jni/src/main.cpp
         
-        # 1. Remove a configuração do Termux que quebra o build
-        sed -i '/android.aapt2FromMavenOverride/d' gradle.properties
-        
-        # 2. Configura o caminho do SDK do GitHub
-        echo "sdk.dir=$ANDROID_HOME" > local.properties
-        
-        # 3. O TRUQUE DE MESTRE: Varre TODOS os arquivos C/C++ e remove o include do nativeapp
-        find . -type f \( -name "*.c" -o -name "*.cpp" -o -name "*.h" \) -exec sed -i '/nativeapp\/nativeapp.hpp/d' {} +
-        
-        # 4. Dá permissão de execução
-        chmod +x gradlew
+        # 2. Baixa o main.cpp oficial do SMB-Vanilla direto do GitHub e coloca no lugar
+        curl -L -o projeto/com.infinix.smbvanilla/app/jni/src/main.cpp https://raw.githubusercontent.com/nukep/SMB-Vanilla/master/src/main_sdl.cpp
 
-    - name: Compilar com Gradle
+    - name: Limpar configuracoes e compilar
       run: |
         cd projeto/com.infinix.smbvanilla
+        sed -i '/android.aapt2FromMavenOverride/d' gradle.properties
+        echo "sdk.dir=$ANDROID_HOME" > local.properties
+        chmod +x gradlew
         ./gradlew assembleDebug --no-daemon
         
     - name: Salvar APK
