@@ -12,8 +12,12 @@ jobs:
         java-version: '17'
         distribution: 'temurin'
         
+    # --- AQUI ESTÁ A CORREÇÃO ---
     - name: Configurar Android SDK
-      uses: android-actions/setup-android@v3
+      uses: android-actions/setup-android@v4.0.4
+      with:
+        packages: '' # Diz para não baixar o pacote 'tools' removido
+    # ----------------------------
 
     - name: Extrair Projeto
       run: unzip SMBVanilla_Project.zip -d projeto
