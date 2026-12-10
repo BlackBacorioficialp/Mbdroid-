@@ -20,22 +20,20 @@ jobs:
     - name: Extrair Projeto
       run: unzip SMBVanilla_Project.zip -d projeto
 
-    # --- AQUI ESTÁ A CORREÇÃO ---
-    - name: Substituir main.cpp do template pelo original do jogo
+    - name: Limpar Arquivos Fantasmas
       run: |
         cd projeto/com.infinix.smbvanilla
-        # Remove o main.cpp "Hello World" gerado pelo apkfast
-        rm -f app/src/main/cpp/main.cpp
-        rm -f jni/src/main.cpp
-        # Copia o main.cpp original do SMB-Vanilla para o lugar certo
-        cp jni/main.cpp app/src/main/cpp/main.cpp 2>/dev/null || cp src/main.cpp app/src/main/cpp/main.cpp 2>/dev/null || true
-    # ----------------------------
-
-    - name: Limpar configuracoes do Termux
-      run: |
-        cd projeto/com.infinix.smbvanilla
+        
+        # 1. Remove a configuração do Termux que quebra o build
         sed -i '/android.aapt2FromMavenOverride/d' gradle.properties
+        
+        # 2. Configura o caminho do SDK do GitHub
         echo "sdk.dir=$ANDROID_HOME" > local.properties
+        
+        # 3. O TRUQUE DE MESTRE: Varre TODOS os arquivos C/C++ e remove o include do nativeapp
+        find . -type f \( -name "*.c" -o -name "*.cpp" -o -name "*.h" \) -exec sed -i '/nativeapp\/nativeapp.hpp/d' {} +
+        
+        # 4. Dá permissão de execução
         chmod +x gradlew
 
     - name: Compilar com Gradle
