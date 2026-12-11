@@ -27,19 +27,15 @@ jobs:
         rm -rf app/jni/src
         cp -r ../../repo_original/src app/jni/
         mv app/jni/src/platform/main_sdl.c app/jni/src/main.cpp
-        
-        # Corrige o erro da ALooper
         find app/jni -name "SDL_androidsensor.c" -exec sed -i 's/ALooper_pollAll/ALooper_pollOnce/g' {} +
 
-    - name: Recriar Android.mk do zero e compilar
+    - name: Recriar Android.mk e compilar bibliotecas
       run: |
         cd projeto/com.infinix.smbvanilla/app/jni
         
-        # 1. Cria um Android.mk novo, limpo e à prova de falhas
+        # Cria Android.mk e Application.mk limpos
         cat << 'EOF' > Android.mk
         LOCAL_PATH := $(call my-dir)
-        
-        # --- Compila a SDL2 ---
         include $(CLEAR_VARS)
         LOCAL_MODULE := SDL2
         LOCAL_C_INCLUDES := $(LOCAL_PATH)/SDL/include
@@ -47,7 +43,6 @@ jobs:
         LOCAL_LDLIBS := -lGLESv1_CM -lGLESv2 -llog -landroid
         include $(BUILD_SHARED_LIBRARY)
         
-        # --- Compila o Jogo (main) ---
         include $(CLEAR_VARS)
         LOCAL_MODULE := main
         LOCAL_C_INCLUDES := $(LOCAL_PATH)/src $(LOCAL_PATH)/SDL/include
@@ -57,7 +52,6 @@ jobs:
         include $(BUILD_SHARED_LIBRARY)
         EOF
         
-        # 2. Cria o Application.mk
         cat << 'EOF' > Application.mk
         APP_PLATFORM := android-21
         APP_ABI := arm64-v8a
@@ -67,21 +61,25 @@ jobs:
         cd ..
         cd ..
         
-        # 3. Impede a compactação da .so
-        sed -i '/android {/a \    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }' app/build.gradle
-        
-        # 4. Gera as bibliotecas manualmente
+        # 1. O TRUQUE DA LIMPEZA: Apaga qualquer libSDL2.so antiga que esteja no projeto
+        find app/src/main/jniLibs -name "libSDL2.so" -exec rm -f {} + || true
+        find app -name "libSDL2.so" -not -path "*/libs/*" -exec rm -f {} + || true
+
+        # 2. Gera as bibliotecas manualmente no diretório /libs
         NDK_BUILD=$(ls -d $ANDROID_HOME/ndk/*/ndk-build | tail -n 1)
         $NDK_BUILD NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=app/jni/Android.mk NDK_APPLICATION_MK=app/jni/Application.mk NDK_OUT=./obj NDK_LIBS_OUT=./libs
         
-        # 5. Copia as .so geradas
+        # 3. Copia as bibliotecas novas para o jniLibs
         mkdir -p app/src/main/jniLibs/arm64-v8a
         cp libs/arm64-v8a/libmain.so app/src/main/jniLibs/arm64-v8a/
         cp libs/arm64-v8a/libSDL2.so app/src/main/jniLibs/arm64-v8a/
         
-        # 6. Copia a ROM para assets
+        # 4. Copia a ROM para assets
         mkdir -p app/src/main/assets
         find . -name "smb.nes" -exec cp {} app/src/main/assets/ \;
+        
+        # 5. MÁGICA DO GRADLE: Diz para ele escolher a primeira versão que encontrar (ignora duplicados)
+        sed -i '/android {/a \    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n            pickFirst "lib/arm64-v8a/libSDL2.so"\n        }\n    }' app/build.gradle
 
     - name: Compilar com Gradle
       run: |
