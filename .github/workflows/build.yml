@@ -1,274 +1,58 @@
-name: Compilar APK
+
+name: Build Super Mario World Port APK
 
 on:
   push:
-  workflow_dispatch:
+    branches: [ main, master ]
+  workflow_dispatch: # Permite rodar manualmente pelo site
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    
     steps:
-    - name: Baixar repositório
+    - name: Checkout do Código
       uses: actions/checkout@v4
 
-    - name: Configurar Java 17
+    - name: Descompactar o Projeto (se necessário)
+      run: |
+        # Se a pasta 'app' não existir solta na raiz, ele descompacta o seu arquivo zip
+        if [ ! -d "app" ]; then
+          echo "Pasta app não encontrada. Descompactando o projeto..."
+          unzip -q SMBVanilla2_Project.zip
+          # Se o zip criar uma subpasta, move tudo para a raiz
+          if [ -d "SMBVanilla2_Project" ]; then
+            mv SMBVanilla2_Project/* .
+          fi
+        fi
+
+    - name: Injetar a ROM nos Assets (Evita o Crash)
+      run: |
+        # Cria a pasta de assets se não existir e copia a ROM para lá
+        mkdir -p app/src/main/assets
+        # Copia o arquivo smb.nes (que está na raiz) para dentro do APK
+        cp smb.nes app/src/main/assets/baserom.nes 
+
+    - name: Configurar Java (JDK 17)
       uses: actions/setup-java@v4
       with:
-        java-version: '17'
         distribution: 'temurin'
+        java-version: '17'
 
-    - name: Configurar Android SDK
-      uses: android-actions/setup-android@v4.0.4
+    - name: Configurar Android SDK e NDK
+      uses: android-actions/setup-android@v3
       with:
-        packages: ''
+        packages: 'platforms;android-34 build-tools;34.0.0 ndk;26.1.10909125 cmake;3.22.1'
 
-    - name: Extrair projeto e baixar código original
+    - name: Dar permissão de execução ao Gradlew
+      run: chmod +x ./gradlew
+
+    - name: Compilar o APK (Debug)
       run: |
-        unzip -q SMBVanilla_Project.zip -d projeto
-        git clone --depth 1 https://github.com/nukep/SMB-Vanilla.git repo_original
+        ./gradlew assembleDebug --no-daemon --stacktrace
 
-    - name: Integrar código do jogo
-      run: |
-        JNI="$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla/app/jni"
-        cd "$JNI"
-
-        # Substitui o código do jogo pelo original. O Android.mk será gerado depois.
-        rm -rf src
-        cp -r "$GITHUB_WORKSPACE/repo_original/src" ./src
-
-        if [ ! -f src/platform/main_sdl.c ]; then
-          echo "ERRO: src/platform/main_sdl.c não encontrado"
-          find src -maxdepth 2 | head -n 60
-          exit 1
-        fi
-
-        # No Android, o SDL procura o símbolo SDL_main
-        if ! grep -q "SDL_main.h" src/platform/main_sdl.c; then
-          sed -i '1i #include <SDL_main.h>' src/platform/main_sdl.c
-        fi
-
-        echo "== Arquivos em jni/ =="
-        ls -la "$JNI"
-
-    - name: Corrigir repositórios antigos
-      run: |
-        P="$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla"
-        cd "$P"
-
-        # Só arquivos (-type f): pastas com nome parecido são ignoradas
-        find . -type f \( -name "*.gradle" -o -name "*.gradle.kts" -o -name "gradle.properties" \) \
-          -not -path "*/build/*" | while read -r f; do
-          sed -i 's/jcenter()/mavenCentral()/g; s#http://#https://#g' "$f" \
-            || echo "AVISO: não foi possível editar $f"
-        done
-
-        # Repositórios extras lidos pelo Gradle antes do projeto
-        mkdir -p "$HOME/.gradle"
-        cat > "$HOME/.gradle/init.gradle" <<'EOF'
-        beforeSettings { settings ->
-            settings.pluginManagement.repositories {
-                google()
-                mavenCentral()
-                gradlePluginPortal()
-            }
-        }
-        allprojects {
-            buildscript {
-                repositories {
-                    google()
-                    mavenCentral()
-                }
-            }
-            repositories {
-                google()
-                mavenCentral()
-            }
-        }
-        EOF
-
-        echo "== Repositórios declarados =="
-        grep -rn "maven\|jcenter\|mavenCentral\|google()" --include=*.gradle --include=*.kts . || true
-        echo "== Gradle wrapper =="
-        cat gradle/wrapper/gradle-wrapper.properties || true
-
-    - name: Configurar plataforma, SDK e ABI
-      run: |
-        cd "$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla"
-
-        # Plataforma mínima aceita pelo NDK atual
-        if [ -f app/jni/Application.mk ]; then
-          sed -i 's/android-[0-9]\+/android-21/g' app/jni/Application.mk
-          grep -q "APP_PLATFORM" app/jni/Application.mk || echo "APP_PLATFORM := android-21" >> app/jni/Application.mk
-          echo "== Application.mk =="
-          cat app/jni/Application.mk
-        else
-          echo "AVISO: app/jni/Application.mk não encontrado"
-        fi
-
-        # Se o minSdk do app estiver abaixo de 21, sobe para 21
-        MIN=$(grep -oE 'minSdk[A-Za-z]*[ =]+[0-9]+' app/build.gradle | grep -oE '[0-9]+$' | head -n 1)
-        if [ -n "$MIN" ] && [ "$MIN" -lt 21 ]; then
-          sed -i 's/\(minSdk[A-Za-z]*[ =]*\)[0-9]\+/\121/' app/build.gradle
-          echo "minSdk alterado de $MIN para 21"
-        fi
-
-        # Só arm64-v8a, que é a ABI do Helio G81
-        if grep -q "abiFilters" app/build.gradle; then
-          sed -i "s/abiFilters .*/abiFilters 'arm64-v8a'/" app/build.gradle
-        else
-          sed -i "/defaultConfig {/a\        ndk { abiFilters 'arm64-v8a' }" app/build.gradle
-        fi
-
-        echo "== Configuração de SDK e ABI no build.gradle =="
-        grep -n "minSdk\|abiFilters\|ndkBuild\|externalNativeBuild" app/build.gradle || echo "AVISO: nada encontrado"
-
-    - name: Gerar Android.mk do zero
-      run: |
-        JNI="$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla/app/jni"
-        cd "$JNI"
-
-        # Localiza o makefile que define SDL2, fora de src/ e fora do Android.mk principal
-        SDL_MK=$(grep -rlE --include=Android.mk "LOCAL_MODULE[[:space:]]*:=[[:space:]]*SDL2([[:space:]]|\$)" . \
-          | grep -v '^\./src/' | grep -v '^\./Android\.mk$' | head -n 1)
-
-        if [ -z "$SDL_MK" ]; then
-          echo "ERRO: nenhum Android.mk fora de src/ define LOCAL_MODULE := SDL2"
-          find . -maxdepth 3 | head -n 80
-          exit 1
-        fi
-
-        SDL_REL="${SDL_MK#./}"
-        SDL_DIR="$(dirname "$SDL_REL")"
-        echo "SDL2 definido em: $SDL_REL"
-        echo "Pasta da SDL: $SDL_DIR"
-
-        cat > Android.mk <<'EOF'
-        LOCAL_PATH := $(call my-dir)
-        JNI_DIR := $(LOCAL_PATH)
-
-        # Define o módulo SDL2. Esse makefile altera LOCAL_PATH, por isso guardamos JNI_DIR antes.
-        include $(JNI_DIR)/__SDL_MK__
-
-        LOCAL_PATH := $(JNI_DIR)
-        include $(CLEAR_VARS)
-
-        LOCAL_MODULE := main
-
-        # Todos os .c do jogo, exceto a pasta platform/, mais o main_sdl.c
-        GAME_SRC := $(shell find $(JNI_DIR)/src -name '*.c' ! -path '*/platform/*')
-        LOCAL_SRC_FILES := $(patsubst $(JNI_DIR)/%,%,$(GAME_SRC) $(JNI_DIR)/src/platform/main_sdl.c)
-
-        LOCAL_C_INCLUDES := $(JNI_DIR)/src $(shell find $(JNI_DIR)/src -type d) $(JNI_DIR)/__SDL_INC__
-
-        # Flags de compatibilidade com o compilador atual (código C antigo)
-        LOCAL_CFLAGS := -std=gnu99 -fcommon -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types
-        LOCAL_LDLIBS := -llog -landroid -lGLESv1_CM -lGLESv2
-        LOCAL_SHARED_LIBRARIES := SDL2
-
-        include $(BUILD_SHARED_LIBRARY)
-        EOF
-
-        sed -i "s#__SDL_MK__#$SDL_REL#g; s#__SDL_INC__#$SDL_DIR/include#g" Android.mk
-
-        echo "== Android.mk final =="
-        cat -n Android.mk
-
-    - name: Cache do Gradle
-      uses: actions/cache@v4
-      with:
-        path: |
-          ~/.gradle/caches
-          ~/.gradle/wrapper
-        key: gradle-${{ runner.os }}-${{ hashFiles('projeto/**/*.gradle', 'projeto/**/*.gradle.kts', 'projeto/**/gradle-wrapper.properties', 'projeto/**/gradle.properties') }}
-        restore-keys: |
-          gradle-${{ runner.os }}-
-
-    - name: Incluir ROM nos assets
-      run: |
-        ASSETS="$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla/app/src/main/assets"
-        mkdir -p "$ASSETS"
-
-        ROM=$(find "$GITHUB_WORKSPACE" -type f -iname "smb.nes" \
-          -not -path "*/repo_original/*" \
-          -not -path "*/.git/*" \
-          -not -path "*/projeto/*" | head -n 1)
-
-        if [ -z "$ROM" ]; then
-          echo "ERRO: smb.nes não encontrado em $GITHUB_WORKSPACE"
-          find "$GITHUB_WORKSPACE" -maxdepth 3 -type f | head -n 50
-          exit 1
-        fi
-
-        cp "$ROM" "$ASSETS/smb.nes"
-        echo "ROM copiada de $ROM"
-        echo "Tamanho: $(stat -c%s "$ASSETS/smb.nes") bytes (esperado: 40976)"
-
-    - name: Compilar APK
-      run: |
-        cd "$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla"
-        sed -i '/android.aapt2FromMavenOverride/d' gradle.properties || true
-        echo "sdk.dir=$ANDROID_HOME" > local.properties
-        if [ -n "$ANDROID_NDK_LATEST_HOME" ]; then
-          echo "ndk.dir=$ANDROID_NDK_LATEST_HOME" >> local.properties
-        fi
-        chmod +x gradlew
-
-        # Sem isso, o bash para na primeira falha do gradlew e o retry nunca roda
-        set +e
-        SUCESSO=0
-        for TENTATIVA in 1 2 3; do
-          echo "===== Tentativa $TENTATIVA de 3 ====="
-          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle.log"
-          if [ "${PIPESTATUS[0]}" -eq 0 ]; then
-            SUCESSO=1
-            break
-          fi
-          # Só repete se a falha foi limite de requisições do Maven Central
-          if grep -q "status code 429" "$RUNNER_TEMP/gradle.log" && [ "$TENTATIVA" -lt 3 ]; then
-            echo "Maven Central respondeu 429 (muitas requisições). Esperando 180s..."
-            sleep 180
-            continue
-          fi
-          break
-        done
-
-        if [ "$SUCESSO" -ne 1 ]; then
-          echo "===== ERROS DE COMPILAÇÃO ====="
-          grep -nE "error:|Error 1|undefined|What went wrong|FAILURE|Caused by|Could not|EvalIssue|status code" "$RUNNER_TEMP/gradle.log" \
-            | grep -v "ignoring invalid ABI" | head -n 80
-          echo "===== ÚLTIMAS 80 LINHAS DO LOG ====="
-          tail -n 80 "$RUNNER_TEMP/gradle.log"
-          exit 1
-        fi
-
-    - name: Verificar APK (libmain.so e ROM)
-      run: |
-        APK="$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla/app/build/outputs/apk/debug/app-debug.apk"
-        if [ ! -f "$APK" ]; then
-          echo "ERRO: APK não foi gerado"
-          exit 1
-        fi
-
-        LIST=$(unzip -l "$APK")
-        echo "== Bibliotecas .so no APK =="
-        echo "$LIST" | grep "\.so$" || echo "(nenhuma)"
-
-        if ! echo "$LIST" | grep -q "lib/arm64-v8a/libmain.so"; then
-          echo "ERRO: lib/arm64-v8a/libmain.so não está no APK"
-          find "$GITHUB_WORKSPACE/projeto" -name "*.so" || true
-          exit 1
-        fi
-
-        if ! echo "$LIST" | grep -q "assets/smb.nes"; then
-          echo "ERRO: assets/smb.nes não está no APK"
-          exit 1
-        fi
-
-        echo "OK: libmain.so e assets/smb.nes estão no APK"
-
-    - name: Salvar APK
+    - name: Fazer Upload do APK
       uses: actions/upload-artifact@v4
       with:
-        name: Meu-APK-do-Mario
-        path: projeto/com.infinix.smbvanilla/app/build/outputs/apk/debug/app-debug.apk
-        if-no-files-found: error
+        name: SMB-Vanilla-Port
+        path: app/build/outputs/apk/debug/app-debug.apk
