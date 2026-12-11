@@ -28,29 +28,31 @@ jobs:
         cp -r ../../repo_original/src app/jni/
         mv app/jni/src/platform/main_sdl.c app/jni/src/main.cpp
 
-    - name: Forçar geração da libmain.so (Corrigido)
+    - name: Corrigir API ALooper e forçar geração da libmain.so
       run: |
         cd projeto/com.infinix.smbvanilla
         
-        # 1. Corrige o Application.mk para Android 21 (evita o erro do android-16)
+        # 1. Correção do erro ALooper_pollAll -> ALooper_pollOnce
+        # Procura o arquivo problemático e substitui a função
+        find app/jni -name "SDL_android.c" -exec sed -i 's/ALooper_pollAll/ALooper_pollOnce/g' {} +
+        
+        # 2. Corrige o Application.mk para Android 21
         echo "APP_PLATFORM := android-21" > app/jni/Application.mk
         echo "APP_ABI := arm64-v8a" >> app/jni/Application.mk
         echo "APP_STL := c++_shared" >> app/jni/Application.mk
         
-        # 2. Garante que o Android.mk gere a biblioteca compartilhada (.so)
+        # 3. Garante que o Android.mk gere a biblioteca compartilhada (.so)
         sed -i 's/BUILD_STATIC_LIBRARY/BUILD_SHARED_LIBRARY/g' app/jni/Android.mk
         sed -i 's/LOCAL_MODULE := .*/LOCAL_MODULE := main/g' app/jni/Android.mk
         
-        # 3. Força o Gradle a NÃO compactar a .so no APK
+        # 4. Força o Gradle a NÃO compactar a .so no APK
         sed -i '/android {/a \    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }' app/build.gradle
         
-        # 4. O TRUQUE: Pega o caminho exato do ndk-build (sem usar asterisco solto)
+        # 5. Gera a libmain.so manualmente
         NDK_BUILD=$(ls -d $ANDROID_HOME/ndk/*/ndk-build | tail -n 1)
-        
-        # 5. Gera a libmain.so manualmente de forma garantida
         $NDK_BUILD NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=app/jni/Android.mk NDK_APPLICATION_MK=app/jni/Application.mk NDK_OUT=./obj NDK_LIBS_OUT=./libs
         
-        # 6. Copia a libmain.so para a pasta jniLibs (onde o Android acha)
+        # 6. Copia a libmain.so para a pasta jniLibs
         mkdir -p app/src/main/jniLibs/arm64-v8a
         cp libs/arm64-v8a/libmain.so app/src/main/jniLibs/arm64-v8a/
         
