@@ -13,27 +13,33 @@ jobs:
     - name: Checkout do Código
       uses: actions/checkout@v4
 
+    - name: Instalar Bibliotecas e Dependências do Sistema
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y unzip cmake ninja-build build-essential git wget libsdl2-dev
+
     - name: Preparar Projeto (Descompactar e Corrigir Caminhos)
       run: |
-        # 1. Verifica se a pasta app já está solta
         if [ ! -d "app" ]; then
           echo "Descompactando SMBVanilla2_Project.zip..."
-          # O -q esconde a lista gigante de arquivos no log
           unzip -q SMBVanilla2_Project.zip
           
-          # 2. Descobre em qual pasta o projeto caiu após descompactar
-          # Se existir uma pasta com o nome do zip, move tudo pra raiz
+          # Move TUDO (incluindo arquivos ocultos como .gradle) para a raiz
           if [ -d "SMBVanilla2_Project" ]; then
             echo "Movendo arquivos da subpasta para a raiz..."
             mv SMBVanilla2_Project/* .
             mv SMBVanilla2_Project/.* . 2>/dev/null || true
+            rmdir SMBVanilla2_Project 2>/dev/null || true
           fi
           
-          # 3. Busca qualquer gradlew em subpastas e move para a raiz (segurança extra)
+          # Segurança extra: busca o gradlew e a pasta .gradle em qualquer subpasta
           find . -mindepth 2 -name "gradlew" -exec mv {} . \;
+          find . -mindepth 2 -name ".gradle" -exec mv {} . \;
         fi
         
-        # 4. Mostra os arquivos na raiz para conferirmos no log
+        # Dá permissão de execução imediatamente após mover os arquivos
+        chmod +x ./gradlew || true
+        
         echo "Arquivos na raiz atual:"
         ls -la
 
@@ -54,11 +60,12 @@ jobs:
       with:
         packages: 'platforms;android-34 build-tools;34.0.0 ndk;26.1.10909125 cmake;3.22.1'
 
-    - name: Dar permissão e Compilar o APK
+    - name: Dar permissão final e Compilar o APK
       run: |
-        # Dá permissão no gradlew (agora ele está na raiz)
+        # Permissão de novo por garantia
         chmod +x ./gradlew
-        # Roda a compilação
+        
+        # Compilando
         ./gradlew assembleDebug --no-daemon --stacktrace
 
     - name: Fazer Upload do APK
