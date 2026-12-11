@@ -29,53 +29,12 @@ jobs:
       with:
         packages: 'platforms;android-34 build-tools;34.0.0 ndk;25.1.8937393 cmake;3.22.1'
 
-    - name: Baixar Dependências e Corrigir Tudo Automaticamente
+    - name: Baixar o snesrecomp
       run: |
         cd android-project/app/jni/src
-        
-        # 1. Baixa o snesrecomp e joga dentro da pasta vazia
         git clone https://github.com/mstan/snesrecomp.git temp_snes
         cp -r temp_snes/* snesrecomp/
         rm -rf temp_snes
-
-        # 2. Escreve o Android.mk principal automaticamente
-        cd ..
-        cat << 'EOF' > Android.mk
-LOCAL_PATH := $(call my-dir)
-
-# Compila o SDL
-include $(LOCAL_PATH)/SDL/Android.mk
-
-# Compila o Jogo do Mario
-include $(CLEAR_VARS)
-LOCAL_MODULE := main
-
-LOCAL_SRC_FILES := src/main.cpp \
-                   src/main.c \
-                   src/smw_00.c \
-                   src/smw_cpu_infra.c \
-                   src/smw_renderer.c \
-                   src/smw_renderer_hooks.c \
-                   src/smw_replay.c \
-                   src/smw_rtl.c \
-                   src/smw_spc_player.c \
-                   src/smw_video.c \
-                   src/coop_patch.c \
-                   src/gen_stubs.c \
-                   src/lua_fire_stream.c \
-                   $(wildcard $(LOCAL_PATH)/src/snesrecomp/*.c) \
-                   $(wildcard $(LOCAL_PATH)/src/snesrecomp/runner/src/*.c)
-
-LOCAL_C_INCLUDES := $(LOCAL_PATH)/SDL/include \
-                    $(LOCAL_PATH)/src \
-                    $(LOCAL_PATH)/src/snesrecomp \
-                    $(LOCAL_PATH)/src/snesrecomp/runner/include
-
-LOCAL_SHARED_LIBRARIES := SDL2
-LOCAL_LDLIBS := -llog -landroid -lGLESv1_CM -lGLESv2
-
-include $(BUILD_SHARED_LIBRARY)
-EOF
 
     - name: Compilar o APK
       run: |
@@ -88,4 +47,3 @@ EOF
       with:
         name: SMB-Port-Oficial
         path: android-project/app/build/outputs/apk/debug/app-debug.apk
-      # forcar registro
