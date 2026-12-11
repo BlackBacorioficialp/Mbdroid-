@@ -33,7 +33,7 @@ jobs:
         cd "$JNI"
 
         # Guarda o Android.mk do template antes de apagar src/
-        TEMPLATE_MK=$(find . -maxdepth 2 -name Android.mk | head -n 1)
+        TEMPLATE_MK=$(find . -maxdepth 2 -type f -name Android.mk | head -n 1)
         if [ -n "$TEMPLATE_MK" ]; then
           cp "$TEMPLATE_MK" "$RUNNER_TEMP/Android.mk.template"
           echo "Android.mk do template: $TEMPLATE_MK"
@@ -61,10 +61,11 @@ jobs:
         P="$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla"
         cd "$P"
 
-        # Troca repositórios desativados e links http:// por https://
-        find . \( -name "*.gradle" -o -name "*.gradle.kts" -o -name "gradle.properties" \) \
+        # Só arquivos (-type f): pastas com nome parecido são ignoradas
+        find . -type f \( -name "*.gradle" -o -name "*.gradle.kts" -o -name "gradle.properties" \) \
           -not -path "*/build/*" | while read -r f; do
-          sed -i 's/jcenter()/mavenCentral()/g; s#http://#https://#g; s#http\\://#https\\://#g' "$f"
+          sed -i 's/jcenter()/mavenCentral()/g; s#http://#https://#g' "$f" \
+            || echo "AVISO: não foi possível editar $f"
         done
 
         # Repositórios extras lidos pelo Gradle antes do projeto
@@ -120,7 +121,7 @@ jobs:
         ASSETS="$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla/app/src/main/assets"
         mkdir -p "$ASSETS"
 
-        ROM=$(find "$GITHUB_WORKSPACE" -iname "smb.nes" \
+        ROM=$(find "$GITHUB_WORKSPACE" -type f -iname "smb.nes" \
           -not -path "*/repo_original/*" \
           -not -path "*/.git/*" \
           -not -path "*/projeto/*" | head -n 1)
