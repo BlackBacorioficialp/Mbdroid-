@@ -32,24 +32,18 @@ jobs:
         JNI="$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla/app/jni"
         cd "$JNI"
 
-        # Guarda o Android.mk do template antes de apagar src/
-        TEMPLATE_MK=$(find . -maxdepth 2 -type f -name Android.mk | head -n 1)
-        if [ -n "$TEMPLATE_MK" ]; then
-          cp "$TEMPLATE_MK" "$RUNNER_TEMP/Android.mk.template"
-          echo "Android.mk do template: $TEMPLATE_MK"
-        else
-          echo "AVISO: nenhum Android.mk encontrado no template"
-        fi
-
+        # Substitui o código do jogo pelo original. O Android.mk será gerado depois.
         rm -rf src
         cp -r "$GITHUB_WORKSPACE/repo_original/src" ./src
 
-        if [ -f "$RUNNER_TEMP/Android.mk.template" ]; then
-          cp "$RUNNER_TEMP/Android.mk.template" ./Android.mk
+        if [ ! -f src/platform/main_sdl.c ]; then
+          echo "ERRO: src/platform/main_sdl.c não encontrado"
+          find src -maxdepth 2 | head -n 60
+          exit 1
         fi
 
         # No Android, o SDL procura o símbolo SDL_main
-        if [ -f src/platform/main_sdl.c ] && ! grep -q "SDL_main.h" src/platform/main_sdl.c; then
+        if ! grep -q "SDL_main.h" src/platform/main_sdl.c; then
           sed -i '1i #include <SDL_main.h>' src/platform/main_sdl.c
         fi
 
@@ -97,16 +91,9 @@ jobs:
         echo "== Gradle wrapper =="
         cat gradle/wrapper/gradle-wrapper.properties || true
 
-    - name: Configurar biblioteca nativa, plataforma e ABI
+    - name: Configurar plataforma, SDK e ABI
       run: |
         cd "$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla"
-
-        # Biblioteca compartilhada (libmain.so)
-        if [ -f app/jni/Android.mk ]; then
-          sed -i 's/BUILD_STATIC_LIBRARY/BUILD_SHARED_LIBRARY/g' app/jni/Android.mk
-        else
-          echo "AVISO: app/jni/Android.mk não encontrado"
-        fi
 
         # Plataforma mínima aceita pelo NDK atual
         if [ -f app/jni/Application.mk ]; then
@@ -135,46 +122,56 @@ jobs:
         echo "== Configuração de SDK e ABI no build.gradle =="
         grep -n "minSdk\|abiFilters\|ndkBuild\|externalNativeBuild" app/build.gradle || echo "AVISO: nada encontrado"
 
-    - name: Incluir SDL2 no build nativo
+    - name: Gerar Android.mk do zero
       run: |
         JNI="$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla/app/jni"
         cd "$JNI"
 
-        if [ ! -f Android.mk ]; then
-          echo "ERRO: app/jni/Android.mk não existe"
-          ls -la
-          exit 1
-        fi
-
-        echo "== Todos os LOCAL_MODULE =="
-        grep -rn "LOCAL_MODULE" --include=Android.mk . || true
-        echo "== Dependências declaradas =="
-        grep -rn "LOCAL_SHARED_LIBRARIES\|LOCAL_STATIC_LIBRARIES" --include=Android.mk . || true
-
-        # Procura o Android.mk que define SDL2, em qualquer subpasta
-        SDL_MK=$(grep -rlE --include=Android.mk "LOCAL_MODULE[[:space:]]*:=[[:space:]]*SDL2([[:space:]]|\$)" . | head -n 1)
+        # Localiza o makefile que define SDL2, fora de src/ e fora do Android.mk principal
+        SDL_MK=$(grep -rlE --include=Android.mk "LOCAL_MODULE[[:space:]]*:=[[:space:]]*SDL2([[:space:]]|\$)" . \
+          | grep -v '^\./src/' | grep -v '^\./Android\.mk$' | head -n 1)
 
         if [ -z "$SDL_MK" ]; then
-          echo "ERRO: nenhum Android.mk define LOCAL_MODULE := SDL2"
-          echo "== Estrutura de jni/ =="
+          echo "ERRO: nenhum Android.mk fora de src/ define LOCAL_MODULE := SDL2"
           find . -maxdepth 3 | head -n 80
           exit 1
         fi
 
-        REL="${SDL_MK#./}"
-        echo "SDL2 definido em: $REL"
+        SDL_REL="${SDL_MK#./}"
+        SDL_DIR="$(dirname "$SDL_REL")"
+        echo "SDL2 definido em: $SDL_REL"
+        echo "Pasta da SDL: $SDL_DIR"
 
-        if [ "$REL" = "Android.mk" ]; then
-          echo "SDL2 já está no Android.mk principal, nada a incluir"
-        else
-          # Remove includes antigos da SDL para não definir o módulo duas vezes
-          sed -i "\#SDL/Android.mk#d; \#all-subdir-makefiles#d" Android.mk
-          printf '\ninclude $(call my-dir)/%s\n' "$REL" >> Android.mk
-          echo "Include adicionado ao Android.mk principal"
-        fi
+        cat > Android.mk <<'EOF'
+        LOCAL_PATH := $(call my-dir)
+        JNI_DIR := $(LOCAL_PATH)
 
-        echo "== Fim do Android.mk principal =="
-        tail -n 6 Android.mk
+        # Define o módulo SDL2. Esse makefile altera LOCAL_PATH, por isso guardamos JNI_DIR antes.
+        include $(JNI_DIR)/__SDL_MK__
+
+        LOCAL_PATH := $(JNI_DIR)
+        include $(CLEAR_VARS)
+
+        LOCAL_MODULE := main
+
+        # Todos os .c do jogo, exceto a pasta platform/, mais o main_sdl.c
+        GAME_SRC := $(shell find $(JNI_DIR)/src -name '*.c' ! -path '*/platform/*')
+        LOCAL_SRC_FILES := $(patsubst $(JNI_DIR)/%,%,$(GAME_SRC) $(JNI_DIR)/src/platform/main_sdl.c)
+
+        LOCAL_C_INCLUDES := $(JNI_DIR)/src $(shell find $(JNI_DIR)/src -type d) $(JNI_DIR)/__SDL_INC__
+
+        # Flags de compatibilidade com o compilador atual (código C antigo)
+        LOCAL_CFLAGS := -std=gnu99 -fcommon -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types
+        LOCAL_LDLIBS := -llog -landroid -lGLESv1_CM -lGLESv2
+        LOCAL_SHARED_LIBRARIES := SDL2
+
+        include $(BUILD_SHARED_LIBRARY)
+        EOF
+
+        sed -i "s#__SDL_MK__#$SDL_REL#g; s#__SDL_INC__#$SDL_DIR/include#g" Android.mk
+
+        echo "== Android.mk final =="
+        cat -n Android.mk
 
     - name: Incluir ROM nos assets
       run: |
@@ -227,7 +224,6 @@ jobs:
 
         if ! echo "$LIST" | grep -q "lib/arm64-v8a/libmain.so"; then
           echo "ERRO: lib/arm64-v8a/libmain.so não está no APK"
-          echo "== .so gerados no build =="
           find "$GITHUB_WORKSPACE/projeto" -name "*.so" || true
           exit 1
         fi
@@ -244,4 +240,4 @@ jobs:
       with:
         name: Meu-APK-do-Mario
         path: projeto/com.infinix.smbvanilla/app/build/outputs/apk/debug/app-debug.apk
-        if-no-files-found: error
+        if-no-files-found: error 
