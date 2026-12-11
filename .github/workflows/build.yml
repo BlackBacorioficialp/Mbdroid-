@@ -108,7 +108,7 @@ jobs:
           echo "AVISO: app/jni/Android.mk não encontrado"
         fi
 
-        # O NDK atual recusa android-19; a API mínima aceita é 21
+        # Plataforma mínima aceita pelo NDK atual
         if [ -f app/jni/Application.mk ]; then
           sed -i 's/android-[0-9]\+/android-21/g' app/jni/Application.mk
           grep -q "APP_PLATFORM" app/jni/Application.mk || echo "APP_PLATFORM := android-21" >> app/jni/Application.mk
@@ -135,7 +135,7 @@ jobs:
         echo "== Configuração de SDK e ABI no build.gradle =="
         grep -n "minSdk\|abiFilters\|ndkBuild\|externalNativeBuild" app/build.gradle || echo "AVISO: nada encontrado"
 
-    - name: Garantir que o SDL seja incluído no Android.mk principal
+    - name: Incluir SDL2 no build nativo
       run: |
         JNI="$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla/app/jni"
         cd "$JNI"
@@ -146,26 +146,35 @@ jobs:
           exit 1
         fi
 
-        if [ ! -f SDL/Android.mk ]; then
-          echo "ERRO: pasta SDL/ com Android.mk não encontrada"
-          ls -la
+        echo "== Todos os LOCAL_MODULE =="
+        grep -rn "LOCAL_MODULE" --include=Android.mk . || true
+        echo "== Dependências declaradas =="
+        grep -rn "LOCAL_SHARED_LIBRARIES\|LOCAL_STATIC_LIBRARIES" --include=Android.mk . || true
+
+        # Procura o Android.mk que define SDL2, em qualquer subpasta
+        SDL_MK=$(grep -rlE --include=Android.mk "LOCAL_MODULE[[:space:]]*:=[[:space:]]*SDL2([[:space:]]|\$)" . | head -n 1)
+
+        if [ -z "$SDL_MK" ]; then
+          echo "ERRO: nenhum Android.mk define LOCAL_MODULE := SDL2"
+          echo "== Estrutura de jni/ =="
+          find . -maxdepth 3 | head -n 80
           exit 1
         fi
 
-        echo "== Módulos definidos =="
-        grep -rn "LOCAL_MODULE" --include=Android.mk . || true
+        REL="${SDL_MK#./}"
+        echo "SDL2 definido em: $REL"
 
-        # Definir SDL2 em outro arquivo não basta: o Android.mk principal
-        # precisa incluir o makefile da SDL, senão o ndk-build não a enxerga
-        if grep -qE "SDL/Android.mk|all-subdir-makefiles" Android.mk; then
-          echo "OK: Android.mk principal já inclui o SDL"
+        if [ "$REL" = "Android.mk" ]; then
+          echo "SDL2 já está no Android.mk principal, nada a incluir"
         else
-          printf '\ninclude $(call my-dir)/SDL/Android.mk\n' >> Android.mk
-          echo "SDL/Android.mk incluído em app/jni/Android.mk"
+          # Remove includes antigos da SDL para não definir o módulo duas vezes
+          sed -i "\#SDL/Android.mk#d; \#all-subdir-makefiles#d" Android.mk
+          printf '\ninclude $(call my-dir)/%s\n' "$REL" >> Android.mk
+          echo "Include adicionado ao Android.mk principal"
         fi
 
         echo "== Fim do Android.mk principal =="
-        tail -n 5 Android.mk
+        tail -n 6 Android.mk
 
     - name: Incluir ROM nos assets
       run: |
