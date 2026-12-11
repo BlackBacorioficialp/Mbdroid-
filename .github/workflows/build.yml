@@ -22,44 +22,54 @@ jobs:
         mkdir -p ~/.gradle/init.d
         cat << 'EOF' > ~/.gradle/init.d/mirror.gradle
         allprojects {
-            buildscript {
-                repositories {
-                    maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
-                    mavenCentral()
-                }
-            }
-            repositories {
-                maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
-                mavenCentral()
-            }
+            buildscript { repositories { maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }; mavenCentral() } }
+            repositories { maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }; mavenCentral() }
         }
-        settingsEvaluated { settings ->
-            settings.pluginManagement {
-                repositories {
-                    maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
-                    gradlePluginPortal()
-                    mavenCentral()
-                }
-            }
-        }
+        settingsEvaluated { settings -> settings.pluginManagement { repositories { maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }; gradlePluginPortal(); mavenCentral() } } }
         EOF
 
     - name: Extrair Projeto
       run: unzip SMBVanilla_Project.zip -d projeto
 
-    - name: Baixar código original e aplicar Patch de Leitura no Android
+    - name: Baixar código original e aplicar a MÁGICA DO FMEMOPEN
       run: |
         git clone https://github.com/nukep/SMB-Vanilla.git repo_original
         cd projeto/com.infinix.smbvanilla
         rm -rf app/jni/src
         cp -r ../../repo_original/src app/jni/
         mv app/jni/src/platform/main_sdl.c app/jni/src/main.cpp
-        
         find app/jni -name "SDL_androidsensor.c" -exec sed -i 's/ALooper_pollAll/ALooper_pollOnce/g' {} +
         
-        find app/jni/src -type f \( -name "*.c" -o -name "*.cpp" -o -name "*.h" \) -exec sed -i 's/fopen(.*smb.nes.*/SDL_RWFromFile("smb.nes", "rb")/g' {} + || true
-        find app/jni/src -type f \( -name "*.c" -o -name "*.cpp" -o -name "*.h" \) -exec sed -i 's/fopen(filename.*/SDL_RWFromFile("smb.nes", "rb")/g' {} + || true
-        
+        # 1. Cria o nosso "tradutor" de ROM (Lê do APK e joga na memória)
+        cat << 'EOF' > app/jni/src/asset_loader.h
+        #ifndef ASSET_LOADER_H
+        #define ASSET_LOADER_H
+        #include <stdio.h>
+        FILE* open_rom_from_assets();
+        #endif
+        EOF
+
+        cat << 'EOF' > app/jni/src/asset_loader.c
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include <SDL.h>
+        #include "asset_loader.h"
+
+        FILE* open_rom_from_assets() {
+            SDL_RWops *rw = SDL_RWFromFile("smb.nes", "rb");
+            if (!rw) return NULL;
+            Sint64 size = SDL_RWsize(rw);
+            char *data = (char*)malloc(size);
+            SDL_RWread(rw, data, size, 1);
+            SDL_RWclose(rw);
+            return fmemopen(data, size, "rb");
+        }
+        EOF
+
+        # 2. Faz o jogo original usar a nossa função mágica
+        sed -i '1i #include "asset_loader.h"' app/jni/src/main.cpp
+        sed -i 's/FILE\* f = fopen(filename, "rb");/FILE* f = open_rom_from_assets();/g' app/jni/src/main.cpp
+        sed -i 's/fopen(filename, "rb")/open_rom_from_assets()/g' app/jni/src/main.cpp
         sed -i 's/argv\[1\]/"smb.nes"/g' app/jni/src/main.cpp || true
 
     - name: O EXTERMÍNIO E RECRIAÇÃO
@@ -69,7 +79,6 @@ jobs:
         sed -i 's/com.infinix.smbvanilla/com.infinix.mario/g' app/src/main/AndroidManifest.xml
         
         rm -rf app/src/main/jniLibs app/jni/libs app/jni/obj app/build build
-        
         mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets
         
         cd app/jni
