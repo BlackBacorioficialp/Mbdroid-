@@ -135,6 +135,29 @@ jobs:
         echo "== Configuração de SDK e ABI no build.gradle =="
         grep -n "minSdk\|abiFilters\|ndkBuild\|externalNativeBuild" app/build.gradle || echo "AVISO: nada encontrado"
 
+    - name: Garantir que o módulo SDL2 esteja no build nativo
+      run: |
+        JNI="$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla/app/jni"
+        cd "$JNI"
+
+        echo "== Android.mk encontrados =="
+        find . -name "Android.mk" -type f
+
+        echo "== Módulos definidos =="
+        grep -rn "LOCAL_MODULE" --include=Android.mk . || true
+
+        if grep -rqE "LOCAL_MODULE[[:space:]]*:=[[:space:]]*SDL2" --include=Android.mk .; then
+          echo "OK: o módulo SDL2 já está definido"
+        elif [ -f SDL/Android.mk ]; then
+          # Inclui o makefile da SDL2 no final do Android.mk principal
+          printf '\ninclude $(call my-dir)/SDL/Android.mk\n' >> Android.mk
+          echo "SDL/Android.mk incluído em app/jni/Android.mk"
+        else
+          echo "ERRO: não achei a definição de SDL2 nem a pasta SDL/ com Android.mk"
+          ls -la
+          exit 1
+        fi
+
     - name: Incluir ROM nos assets
       run: |
         ASSETS="$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla/app/src/main/assets"
@@ -168,7 +191,7 @@ jobs:
         set -o pipefail
         if ! ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then
           echo "===== ERROS PRINCIPAIS ====="
-          grep -nE "What went wrong|Could not|Caused by|FAILURE|error:|EvalIssue|CXX|NDK|ndk" "$RUNNER_TEMP/gradle.log" | head -n 60
+          grep -nE "What went wrong|Could not|Caused by|FAILURE|error:|EvalIssue|CXX|NDK|ndk|undefined modules" "$RUNNER_TEMP/gradle.log" | head -n 60
           exit 1
         fi
 
