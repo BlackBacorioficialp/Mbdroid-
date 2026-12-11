@@ -1,10 +1,9 @@
-
 name: Build Super Mario World Port APK
 
 on:
   push:
     branches: [ main, master ]
-  workflow_dispatch: # Permite rodar manualmente pelo site
+  workflow_dispatch:
 
 jobs:
   build:
@@ -14,24 +13,35 @@ jobs:
     - name: Checkout do Código
       uses: actions/checkout@v4
 
-    - name: Descompactar o Projeto (se necessário)
+    - name: Preparar Projeto (Descompactar e Corrigir Caminhos)
       run: |
-        # Se a pasta 'app' não existir solta na raiz, ele descompacta o seu arquivo zip
+        # 1. Verifica se a pasta app já está solta
         if [ ! -d "app" ]; then
-          echo "Pasta app não encontrada. Descompactando o projeto..."
+          echo "Descompactando SMBVanilla2_Project.zip..."
+          # O -q esconde a lista gigante de arquivos no log
           unzip -q SMBVanilla2_Project.zip
-          # Se o zip criar uma subpasta, move tudo para a raiz
+          
+          # 2. Descobre em qual pasta o projeto caiu após descompactar
+          # Se existir uma pasta com o nome do zip, move tudo pra raiz
           if [ -d "SMBVanilla2_Project" ]; then
+            echo "Movendo arquivos da subpasta para a raiz..."
             mv SMBVanilla2_Project/* .
+            mv SMBVanilla2_Project/.* . 2>/dev/null || true
           fi
+          
+          # 3. Busca qualquer gradlew em subpastas e move para a raiz (segurança extra)
+          find . -mindepth 2 -name "gradlew" -exec mv {} . \;
         fi
+        
+        # 4. Mostra os arquivos na raiz para conferirmos no log
+        echo "Arquivos na raiz atual:"
+        ls -la
 
-    - name: Injetar a ROM nos Assets (Evita o Crash)
+    - name: Injetar a ROM nos Assets
       run: |
-        # Cria a pasta de assets se não existir e copia a ROM para lá
         mkdir -p app/src/main/assets
-        # Copia o arquivo smb.nes (que está na raiz) para dentro do APK
         cp smb.nes app/src/main/assets/baserom.nes 
+        echo "ROM copiada com sucesso."
 
     - name: Configurar Java (JDK 17)
       uses: actions/setup-java@v4
@@ -44,11 +54,11 @@ jobs:
       with:
         packages: 'platforms;android-34 build-tools;34.0.0 ndk;26.1.10909125 cmake;3.22.1'
 
-    - name: Dar permissão de execução ao Gradlew
-      run: chmod +x ./gradlew
-
-    - name: Compilar o APK (Debug)
+    - name: Dar permissão e Compilar o APK
       run: |
+        # Dá permissão no gradlew (agora ele está na raiz)
+        chmod +x ./gradlew
+        # Roda a compilação
         ./gradlew assembleDebug --no-daemon --stacktrace
 
     - name: Fazer Upload do APK
