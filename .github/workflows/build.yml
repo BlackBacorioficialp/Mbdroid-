@@ -20,18 +20,31 @@ jobs:
     - name: Extrair Projeto
       run: unzip SMBVanilla_Project.zip -d projeto
 
-    - name: Baixar código original e preparar
+    - name: Baixar código original e aplicar Patch de Leitura no Android
       run: |
         git clone https://github.com/nukep/SMB-Vanilla.git repo_original
         cd projeto/com.infinix.smbvanilla
         rm -rf app/jni/src
         cp -r ../../repo_original/src app/jni/
         mv app/jni/src/platform/main_sdl.c app/jni/src/main.cpp
+        
+        # Corrige erro da versão do Android
         find app/jni -name "SDL_androidsensor.c" -exec sed -i 's/ALooper_pollAll/ALooper_pollOnce/g' {} +
+        
+        # O PATCH MÁGICO: Troca a leitura de arquivo padrão pela do SDL (que lê de dentro do APK)
+        find app/jni/src -type f \( -name "*.c" -o -name "*.cpp" -o -name "*.h" \) -exec sed -i 's/fopen(.*smb.nes.*/SDL_RWFromFile("smb.nes", "rb")/g' {} + || true
+        find app/jni/src -type f \( -name "*.c" -o -name "*.cpp" -o -name "*.h" \) -exec sed -i 's/fopen(filename.*/SDL_RWFromFile("smb.nes", "rb")/g' {} + || true
+        
+        # Força o jogo a usar "smb.nes" como nome padrão caso não receba argumentos
+        sed -i 's/argv\[1\]/"smb.nes"/g' app/jni/src/main.cpp || true
 
-    - name: O EXTERMÍNIO DOS DUPLICADOS (Apagar tudo e recriar)
+    - name: O EXTERMÍNIO E RECRIAÇÃO
       run: |
         cd projeto/com.infinix.smbvanilla
+        
+        # Muda o nome do pacote para evitar conflito com o app antigo
+        sed -i 's/com.infinix.smbvanilla/com.infinix.mario/g' app/build.gradle
+        sed -i 's/com.infinix.smbvanilla/com.infinix.mario/g' app/src/main/AndroidManifest.xml
         
         rm -rf app/src/main/jniLibs
         rm -rf app/jni/libs
@@ -70,25 +83,26 @@ jobs:
         cd ..
         cd ..
         
+        # A MÁGICA DA ROM AQUI: Procura a ROM no repositório e coloca DENTRO do APK
+        echo "Procurando a ROM..."
         find . -name "smb.nes" -exec cp {} app/src/main/assets/ \;
+        
+        # Verifica se a ROM foi para o lugar certo
+        ls -la app/src/main/assets/
 
-    - name: Compilar Bibliotecas Nativas (A Prova de Falhas)
+    - name: Compilar Bibliotecas Nativas
       run: |
         cd projeto/com.infinix.smbvanilla
         NDK_BUILD=$(ls -d $ANDROID_HOME/ndk/*/ndk-build | tail -n 1)
         $NDK_BUILD NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=app/jni/Android.mk NDK_APPLICATION_MK=app/jni/Application.mk NDK_OUT=./obj NDK_LIBS_OUT=./app/src/main/jniLibs
-        
-        echo "=== BIBLIOTECAS GERADAS ==="
-        ls -la app/src/main/jniLibs/arm64-v8a/
 
     - name: Configurar Gradle e Compilar APK
       run: |
         cd projeto/com.infinix.smbvanilla
-        
         sed -i '/android.aapt2FromMavenOverride/d' gradle.properties
         echo "sdk.dir=$ANDROID_HOME" > local.properties
         
-        # A CORREÇÃO FINAL: Adiciona o pickFirst para a libc++_shared.so
+        # Previne erros de arquivos duplicados
         if ! grep -q "useLegacyPackaging" app/build.gradle; then
           sed -i '/android {/a \    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n            pickFirst "lib/arm64-v8a/libSDL2.so"\n            pickFirst "lib/arm64-v8a/libmain.so"\n            pickFirst "lib/arm64-v8a/libc++_shared.so"\n        }\n    }' app/build.gradle
         fi
