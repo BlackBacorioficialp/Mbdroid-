@@ -88,3 +88,4 @@ EOF
       with:
         name: SMB-Port-Oficial
         path: android-project/app/build/outputs/apk/debug/app-debug.apk
+      # forcar registro
