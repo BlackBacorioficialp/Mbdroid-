@@ -97,24 +97,43 @@ jobs:
         echo "== Gradle wrapper =="
         cat gradle/wrapper/gradle-wrapper.properties || true
 
-    - name: Configurar biblioteca nativa e ABI
+    - name: Configurar biblioteca nativa, plataforma e ABI
       run: |
         cd "$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla"
 
+        # Biblioteca compartilhada (libmain.so)
         if [ -f app/jni/Android.mk ]; then
           sed -i 's/BUILD_STATIC_LIBRARY/BUILD_SHARED_LIBRARY/g' app/jni/Android.mk
         else
           echo "AVISO: app/jni/Android.mk não encontrado"
         fi
 
+        # O NDK atual recusa android-19; a API mínima aceita é 21
+        if [ -f app/jni/Application.mk ]; then
+          sed -i 's/android-[0-9]\+/android-21/g' app/jni/Application.mk
+          grep -q "APP_PLATFORM" app/jni/Application.mk || echo "APP_PLATFORM := android-21" >> app/jni/Application.mk
+          echo "== Application.mk =="
+          cat app/jni/Application.mk
+        else
+          echo "AVISO: app/jni/Application.mk não encontrado"
+        fi
+
+        # Se o minSdk do app estiver abaixo de 21, sobe para 21
+        MIN=$(grep -oE 'minSdk[A-Za-z]*[ =]+[0-9]+' app/build.gradle | grep -oE '[0-9]+$' | head -n 1)
+        if [ -n "$MIN" ] && [ "$MIN" -lt 21 ]; then
+          sed -i 's/\(minSdk[A-Za-z]*[ =]*\)[0-9]\+/\121/' app/build.gradle
+          echo "minSdk alterado de $MIN para 21"
+        fi
+
+        # Só arm64-v8a, que é a ABI do Helio G81
         if grep -q "abiFilters" app/build.gradle; then
           sed -i "s/abiFilters .*/abiFilters 'arm64-v8a'/" app/build.gradle
         else
           sed -i "/defaultConfig {/a\        ndk { abiFilters 'arm64-v8a' }" app/build.gradle
         fi
 
-        echo "== Configuração de ABI no build.gradle =="
-        grep -n "abiFilters\|ndkBuild\|externalNativeBuild" app/build.gradle || echo "AVISO: nada encontrado"
+        echo "== Configuração de SDK e ABI no build.gradle =="
+        grep -n "minSdk\|abiFilters\|ndkBuild\|externalNativeBuild" app/build.gradle || echo "AVISO: nada encontrado"
 
     - name: Incluir ROM nos assets
       run: |
@@ -149,7 +168,7 @@ jobs:
         set -o pipefail
         if ! ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then
           echo "===== ERROS PRINCIPAIS ====="
-          grep -nE "What went wrong|Could not|Caused by|FAILURE|error:" "$RUNNER_TEMP/gradle.log" | head -n 60
+          grep -nE "What went wrong|Could not|Caused by|FAILURE|error:|EvalIssue|CXX|NDK|ndk" "$RUNNER_TEMP/gradle.log" | head -n 60
           exit 1
         fi
 
