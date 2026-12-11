@@ -17,6 +17,33 @@ jobs:
       with:
         packages: ''
 
+    - name: Forçar Mirror do Google (Contra 429)
+      run: |
+        mkdir -p ~/.gradle/init.d
+        cat << 'EOF' > ~/.gradle/init.d/mirror.gradle
+        allprojects {
+            buildscript {
+                repositories {
+                    maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+                    mavenCentral()
+                }
+            }
+            repositories {
+                maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+                mavenCentral()
+            }
+        }
+        settingsEvaluated { settings ->
+            settings.pluginManagement {
+                repositories {
+                    maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+                    gradlePluginPortal()
+                    mavenCentral()
+                }
+            }
+        }
+        EOF
+
     - name: Extrair Projeto
       run: unzip SMBVanilla_Project.zip -d projeto
 
@@ -28,32 +55,22 @@ jobs:
         cp -r ../../repo_original/src app/jni/
         mv app/jni/src/platform/main_sdl.c app/jni/src/main.cpp
         
-        # Corrige erro da versão do Android
         find app/jni -name "SDL_androidsensor.c" -exec sed -i 's/ALooper_pollAll/ALooper_pollOnce/g' {} +
         
-        # O PATCH MÁGICO: Troca a leitura de arquivo padrão pela do SDL (que lê de dentro do APK)
         find app/jni/src -type f \( -name "*.c" -o -name "*.cpp" -o -name "*.h" \) -exec sed -i 's/fopen(.*smb.nes.*/SDL_RWFromFile("smb.nes", "rb")/g' {} + || true
         find app/jni/src -type f \( -name "*.c" -o -name "*.cpp" -o -name "*.h" \) -exec sed -i 's/fopen(filename.*/SDL_RWFromFile("smb.nes", "rb")/g' {} + || true
         
-        # Força o jogo a usar "smb.nes" como nome padrão caso não receba argumentos
         sed -i 's/argv\[1\]/"smb.nes"/g' app/jni/src/main.cpp || true
 
     - name: O EXTERMÍNIO E RECRIAÇÃO
       run: |
         cd projeto/com.infinix.smbvanilla
-        
-        # Muda o nome do pacote para evitar conflito com o app antigo
         sed -i 's/com.infinix.smbvanilla/com.infinix.mario/g' app/build.gradle
         sed -i 's/com.infinix.smbvanilla/com.infinix.mario/g' app/src/main/AndroidManifest.xml
         
-        rm -rf app/src/main/jniLibs
-        rm -rf app/jni/libs
-        rm -rf app/jni/obj
-        rm -rf app/build
-        rm -rf build
+        rm -rf app/src/main/jniLibs app/jni/libs app/jni/obj app/build build
         
-        mkdir -p app/src/main/jniLibs/arm64-v8a
-        mkdir -p app/src/main/assets
+        mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets
         
         cd app/jni
         cat << 'EOF' > Android.mk
@@ -83,11 +100,7 @@ jobs:
         cd ..
         cd ..
         
-        # A MÁGICA DA ROM AQUI: Procura a ROM no repositório e coloca DENTRO do APK
-        echo "Procurando a ROM..."
         find . -name "smb.nes" -exec cp {} app/src/main/assets/ \;
-        
-        # Verifica se a ROM foi para o lugar certo
         ls -la app/src/main/assets/
 
     - name: Compilar Bibliotecas Nativas
@@ -102,7 +115,6 @@ jobs:
         sed -i '/android.aapt2FromMavenOverride/d' gradle.properties
         echo "sdk.dir=$ANDROID_HOME" > local.properties
         
-        # Previne erros de arquivos duplicados
         if ! grep -q "useLegacyPackaging" app/build.gradle; then
           sed -i '/android {/a \    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n            pickFirst "lib/arm64-v8a/libSDL2.so"\n            pickFirst "lib/arm64-v8a/libmain.so"\n            pickFirst "lib/arm64-v8a/libc++_shared.so"\n        }\n    }' app/build.gradle
         fi
