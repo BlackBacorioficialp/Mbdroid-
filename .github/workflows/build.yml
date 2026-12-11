@@ -56,6 +56,46 @@ jobs:
         echo "== Arquivos em jni/ =="
         ls -la "$JNI"
 
+    - name: Corrigir repositórios antigos
+      run: |
+        P="$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla"
+        cd "$P"
+
+        # Troca repositórios desativados e links http:// por https://
+        find . \( -name "*.gradle" -o -name "*.gradle.kts" -o -name "gradle.properties" \) \
+          -not -path "*/build/*" | while read -r f; do
+          sed -i 's/jcenter()/mavenCentral()/g; s#http://#https://#g; s#http\\://#https\\://#g' "$f"
+        done
+
+        # Repositórios extras lidos pelo Gradle antes do projeto
+        mkdir -p "$HOME/.gradle"
+        cat > "$HOME/.gradle/init.gradle" <<'EOF'
+        beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+                google()
+                mavenCentral()
+                gradlePluginPortal()
+            }
+        }
+        allprojects {
+            buildscript {
+                repositories {
+                    google()
+                    mavenCentral()
+                }
+            }
+            repositories {
+                google()
+                mavenCentral()
+            }
+        }
+        EOF
+
+        echo "== Repositórios declarados =="
+        grep -rn "maven\|jcenter\|mavenCentral\|google()" --include=*.gradle --include=*.kts . || true
+        echo "== Gradle wrapper =="
+        cat gradle/wrapper/gradle-wrapper.properties || true
+
     - name: Configurar biblioteca nativa e ABI
       run: |
         cd "$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla"
@@ -104,7 +144,13 @@ jobs:
           echo "ndk.dir=$ANDROID_NDK_LATEST_HOME" >> local.properties
         fi
         chmod +x gradlew
-        ./gradlew assembleDebug --no-daemon --stacktrace
+
+        set -o pipefail
+        if ! ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then
+          echo "===== ERROS PRINCIPAIS ====="
+          grep -nE "What went wrong|Could not|Caused by|FAILURE|error:" "$RUNNER_TEMP/gradle.log" | head -n 60
+          exit 1
+        fi
 
     - name: Verificar APK (libmain.so e ROM)
       run: |
