@@ -36,10 +36,12 @@ jobs:
         cp -r temp_snes/* snesrecomp/
         rm -rf temp_snes
 
-    - name: Compilar o APK
+    - name: Gerar o Gradlew e Compilar o APK
       run: |
         cd android-project
-        chmod +x ./gradlew || true
+        # Baixa o Gradle e gera o gradlew automaticamente na nuvem
+        gradle wrapper --gradle-version 8.4
+        chmod +x ./gradlew
         ./gradlew assembleDebug --no-daemon --stacktrace
 
     - name: Fazer Upload do APK
