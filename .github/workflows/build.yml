@@ -20,19 +20,32 @@ jobs:
     - name: Extrair Projeto
       run: unzip SMBVanilla_Project.zip -d projeto
 
-    - name: Baixar código original completo e substituir
+    - name: Baixar código original e preparar
       run: |
-        # 1. Baixa o repositório oficial inteiro
         git clone https://github.com/nukep/SMB-Vanilla.git repo_original
-        
         cd projeto/com.infinix.smbvanilla
-        
-        # 2. Apaga a pasta src incompleta que o apkfast criou e coloca a original inteira
         rm -rf app/jni/src
         cp -r ../../repo_original/src app/jni/
-        
-        # 3. Renomeia o main_sdl.c para main.cpp (que é o nome que o Android.mk espera)
         mv app/jni/src/platform/main_sdl.c app/jni/src/main.cpp
+
+    - name: Forçar geração da libmain.so compartilhada
+      run: |
+        cd projeto/com.infinix.smbvanilla/app/jni
+        # Altera o Android.mk para gerar uma biblioteca COMPARTILHADA (BUILD_SHARED_LIBRARY)
+        sed -i 's/BUILD_STATIC_LIBRARY/BUILD_SHARED_LIBRARY/g' Android.mk
+        # Garante que o nome do módulo seja 'main'
+        sed -i 's/LOCAL_MODULE := .*/LOCAL_MODULE := main/g' Android.mk
+
+    - name: Garantir que a libmain.so seja empacotada corretamente
+      run: |
+        cd projeto/com.infinix.smbvanilla
+        # Adiciona a configuração para NÃO compactar as bibliotecas nativas no APK
+        sed -i '/android {/a \    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }' app/build.gradle
+        
+        # Copia a biblioteca gerada para a pasta jniLibs (caso o Gradle não a encontre)
+        mkdir -p app/src/main/jniLibs/arm64-v8a
+        # (O Gradle deve gerar a libmain.so em app/build/intermediates/, mas o comando abaixo é uma garantia extra)
+        find app/build -name "libmain.so" -exec cp {} app/src/main/jniLibs/arm64-v8a/ \;
 
     - name: Limpar configuracoes e compilar
       run: |
