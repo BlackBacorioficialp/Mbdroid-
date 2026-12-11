@@ -135,28 +135,37 @@ jobs:
         echo "== Configuração de SDK e ABI no build.gradle =="
         grep -n "minSdk\|abiFilters\|ndkBuild\|externalNativeBuild" app/build.gradle || echo "AVISO: nada encontrado"
 
-    - name: Garantir que o módulo SDL2 esteja no build nativo
+    - name: Garantir que o SDL seja incluído no Android.mk principal
       run: |
         JNI="$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla/app/jni"
         cd "$JNI"
 
-        echo "== Android.mk encontrados =="
-        find . -name "Android.mk" -type f
+        if [ ! -f Android.mk ]; then
+          echo "ERRO: app/jni/Android.mk não existe"
+          ls -la
+          exit 1
+        fi
+
+        if [ ! -f SDL/Android.mk ]; then
+          echo "ERRO: pasta SDL/ com Android.mk não encontrada"
+          ls -la
+          exit 1
+        fi
 
         echo "== Módulos definidos =="
         grep -rn "LOCAL_MODULE" --include=Android.mk . || true
 
-        if grep -rqE "LOCAL_MODULE[[:space:]]*:=[[:space:]]*SDL2" --include=Android.mk .; then
-          echo "OK: o módulo SDL2 já está definido"
-        elif [ -f SDL/Android.mk ]; then
-          # Inclui o makefile da SDL2 no final do Android.mk principal
+        # Definir SDL2 em outro arquivo não basta: o Android.mk principal
+        # precisa incluir o makefile da SDL, senão o ndk-build não a enxerga
+        if grep -qE "SDL/Android.mk|all-subdir-makefiles" Android.mk; then
+          echo "OK: Android.mk principal já inclui o SDL"
+        else
           printf '\ninclude $(call my-dir)/SDL/Android.mk\n' >> Android.mk
           echo "SDL/Android.mk incluído em app/jni/Android.mk"
-        else
-          echo "ERRO: não achei a definição de SDL2 nem a pasta SDL/ com Android.mk"
-          ls -la
-          exit 1
         fi
+
+        echo "== Fim do Android.mk principal =="
+        tail -n 5 Android.mk
 
     - name: Incluir ROM nos assets
       run: |
