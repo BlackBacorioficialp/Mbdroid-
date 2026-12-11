@@ -1,138 +1,140 @@
 name: Compilar APK
-on: [push, workflow_dispatch]
+
+on:
+  push:
+  workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
-    
+    - name: Baixar repositório
+      uses: actions/checkout@v4
+
     - name: Configurar Java 17
       uses: actions/setup-java@v4
       with:
         java-version: '17'
         distribution: 'temurin'
-        
+
     - name: Configurar Android SDK
       uses: android-actions/setup-android@v4.0.4
       with:
         packages: ''
 
-    - name: Forçar Mirror do Google (Contra 429)
+    - name: Extrair projeto e baixar código original
       run: |
-        mkdir -p ~/.gradle/init.d
-        cat << 'EOF' > ~/.gradle/init.d/mirror.gradle
-        allprojects {
-            buildscript { repositories { maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }; mavenCentral() } }
-            repositories { maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }; mavenCentral() }
-        }
-        settingsEvaluated { settings -> settings.pluginManagement { repositories { maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }; gradlePluginPortal(); mavenCentral() } } }
-        EOF
+        unzip -q SMBVanilla_Project.zip -d projeto
+        git clone --depth 1 https://github.com/nukep/SMB-Vanilla.git repo_original
 
-    - name: Extrair Projeto
-      run: unzip SMBVanilla_Project.zip -d projeto
-
-    - name: Baixar código original e aplicar a MÁGICA DO FMEMOPEN
+    - name: Integrar código do jogo
       run: |
-        git clone https://github.com/nukep/SMB-Vanilla.git repo_original
-        cd projeto/com.infinix.smbvanilla
-        rm -rf app/jni/src
-        cp -r ../../repo_original/src app/jni/
-        mv app/jni/src/platform/main_sdl.c app/jni/src/main.cpp
-        find app/jni -name "SDL_androidsensor.c" -exec sed -i 's/ALooper_pollAll/ALooper_pollOnce/g' {} +
-        
-        # 1. Cria o nosso "tradutor" de ROM (Lê do APK e joga na memória)
-        cat << 'EOF' > app/jni/src/asset_loader.h
-        #ifndef ASSET_LOADER_H
-        #define ASSET_LOADER_H
-        #include <stdio.h>
-        FILE* open_rom_from_assets();
-        #endif
-        EOF
+        JNI="$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla/app/jni"
+        cd "$JNI"
 
-        cat << 'EOF' > app/jni/src/asset_loader.c
-        #include <stdio.h>
-        #include <stdlib.h>
-        #include <SDL.h>
-        #include "asset_loader.h"
-
-        FILE* open_rom_from_assets() {
-            SDL_RWops *rw = SDL_RWFromFile("smb.nes", "rb");
-            if (!rw) return NULL;
-            Sint64 size = SDL_RWsize(rw);
-            char *data = (char*)malloc(size);
-            SDL_RWread(rw, data, size, 1);
-            SDL_RWclose(rw);
-            return fmemopen(data, size, "rb");
-        }
-        EOF
-
-        # 2. Faz o jogo original usar a nossa função mágica
-        sed -i '1i #include "asset_loader.h"' app/jni/src/main.cpp
-        sed -i 's/FILE\* f = fopen(filename, "rb");/FILE* f = open_rom_from_assets();/g' app/jni/src/main.cpp
-        sed -i 's/fopen(filename, "rb")/open_rom_from_assets()/g' app/jni/src/main.cpp
-        sed -i 's/argv\[1\]/"smb.nes"/g' app/jni/src/main.cpp || true
-
-    - name: O EXTERMÍNIO E RECRIAÇÃO
-      run: |
-        cd projeto/com.infinix.smbvanilla
-        sed -i 's/com.infinix.smbvanilla/com.infinix.mario/g' app/build.gradle
-        sed -i 's/com.infinix.smbvanilla/com.infinix.mario/g' app/src/main/AndroidManifest.xml
-        
-        rm -rf app/src/main/jniLibs app/jni/libs app/jni/obj app/build build
-        mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets
-        
-        cd app/jni
-        cat << 'EOF' > Android.mk
-        LOCAL_PATH := $(call my-dir)
-        include $(CLEAR_VARS)
-        LOCAL_MODULE := SDL2
-        LOCAL_C_INCLUDES := $(LOCAL_PATH)/SDL/include
-        LOCAL_SRC_FILES := $(call all-c-files-under, SDL/src) $(call all-cpp-files-under, SDL/src)
-        LOCAL_LDLIBS := -lGLESv1_CM -lGLESv2 -llog -landroid
-        include $(BUILD_SHARED_LIBRARY)
-        
-        include $(CLEAR_VARS)
-        LOCAL_MODULE := main
-        LOCAL_C_INCLUDES := $(LOCAL_PATH)/src $(LOCAL_PATH)/SDL/include
-        LOCAL_SRC_FILES := $(call all-c-files-under, src) $(call all-cpp-files-under, src)
-        LOCAL_LDLIBS := -lGLESv1_CM -lGLESv2 -llog -landroid
-        LOCAL_SHARED_LIBRARIES := SDL2
-        include $(BUILD_SHARED_LIBRARY)
-        EOF
-        
-        cat << 'EOF' > Application.mk
-        APP_PLATFORM := android-21
-        APP_ABI := arm64-v8a
-        APP_STL := c++_shared
-        EOF
-
-        cd ..
-        cd ..
-        
-        find . -name "smb.nes" -exec cp {} app/src/main/assets/ \;
-        ls -la app/src/main/assets/
-
-    - name: Compilar Bibliotecas Nativas
-      run: |
-        cd projeto/com.infinix.smbvanilla
-        NDK_BUILD=$(ls -d $ANDROID_HOME/ndk/*/ndk-build | tail -n 1)
-        $NDK_BUILD NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=app/jni/Android.mk NDK_APPLICATION_MK=app/jni/Application.mk NDK_OUT=./obj NDK_LIBS_OUT=./app/src/main/jniLibs
-
-    - name: Configurar Gradle e Compilar APK
-      run: |
-        cd projeto/com.infinix.smbvanilla
-        sed -i '/android.aapt2FromMavenOverride/d' gradle.properties
-        echo "sdk.dir=$ANDROID_HOME" > local.properties
-        
-        if ! grep -q "useLegacyPackaging" app/build.gradle; then
-          sed -i '/android {/a \    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n            pickFirst "lib/arm64-v8a/libSDL2.so"\n            pickFirst "lib/arm64-v8a/libmain.so"\n            pickFirst "lib/arm64-v8a/libc++_shared.so"\n        }\n    }' app/build.gradle
+        # Guarda o Android.mk do template antes de apagar src/
+        TEMPLATE_MK=$(find . -maxdepth 2 -name Android.mk | head -n 1)
+        if [ -n "$TEMPLATE_MK" ]; then
+          cp "$TEMPLATE_MK" "$RUNNER_TEMP/Android.mk.template"
+          echo "Android.mk do template: $TEMPLATE_MK"
+        else
+          echo "AVISO: nenhum Android.mk encontrado no template"
         fi
-        
+
+        rm -rf src
+        cp -r "$GITHUB_WORKSPACE/repo_original/src" ./src
+
+        if [ -f "$RUNNER_TEMP/Android.mk.template" ]; then
+          cp "$RUNNER_TEMP/Android.mk.template" ./Android.mk
+        fi
+
+        # No Android, o SDL procura o símbolo SDL_main
+        if [ -f src/platform/main_sdl.c ] && ! grep -q "SDL_main.h" src/platform/main_sdl.c; then
+          sed -i '1i #include <SDL_main.h>' src/platform/main_sdl.c
+        fi
+
+        echo "== Arquivos em jni/ =="
+        ls -la "$JNI"
+
+    - name: Configurar biblioteca nativa e ABI
+      run: |
+        cd "$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla"
+
+        if [ -f app/jni/Android.mk ]; then
+          sed -i 's/BUILD_STATIC_LIBRARY/BUILD_SHARED_LIBRARY/g' app/jni/Android.mk
+        else
+          echo "AVISO: app/jni/Android.mk não encontrado"
+        fi
+
+        if grep -q "abiFilters" app/build.gradle; then
+          sed -i "s/abiFilters .*/abiFilters 'arm64-v8a'/" app/build.gradle
+        else
+          sed -i "/defaultConfig {/a\        ndk { abiFilters 'arm64-v8a' }" app/build.gradle
+        fi
+
+        echo "== Configuração de ABI no build.gradle =="
+        grep -n "abiFilters\|ndkBuild\|externalNativeBuild" app/build.gradle || echo "AVISO: nada encontrado"
+
+    - name: Incluir ROM nos assets
+      run: |
+        ASSETS="$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla/app/src/main/assets"
+        mkdir -p "$ASSETS"
+
+        ROM=$(find "$GITHUB_WORKSPACE" -iname "smb.nes" \
+          -not -path "*/repo_original/*" \
+          -not -path "*/.git/*" \
+          -not -path "*/projeto/*" | head -n 1)
+
+        if [ -z "$ROM" ]; then
+          echo "ERRO: smb.nes não encontrado em $GITHUB_WORKSPACE"
+          find "$GITHUB_WORKSPACE" -maxdepth 3 -type f | head -n 50
+          exit 1
+        fi
+
+        cp "$ROM" "$ASSETS/smb.nes"
+        echo "ROM copiada de $ROM"
+        echo "Tamanho: $(stat -c%s "$ASSETS/smb.nes") bytes (esperado: 40976)"
+
+    - name: Compilar APK
+      run: |
+        cd "$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla"
+        sed -i '/android.aapt2FromMavenOverride/d' gradle.properties || true
+        echo "sdk.dir=$ANDROID_HOME" > local.properties
+        if [ -n "$ANDROID_NDK_LATEST_HOME" ]; then
+          echo "ndk.dir=$ANDROID_NDK_LATEST_HOME" >> local.properties
+        fi
         chmod +x gradlew
-        ./gradlew assembleDebug --no-daemon
-        
+        ./gradlew assembleDebug --no-daemon --stacktrace
+
+    - name: Verificar APK (libmain.so e ROM)
+      run: |
+        APK="$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla/app/build/outputs/apk/debug/app-debug.apk"
+        if [ ! -f "$APK" ]; then
+          echo "ERRO: APK não foi gerado"
+          exit 1
+        fi
+
+        LIST=$(unzip -l "$APK")
+        echo "== Bibliotecas .so no APK =="
+        echo "$LIST" | grep "\.so$" || echo "(nenhuma)"
+
+        if ! echo "$LIST" | grep -q "lib/arm64-v8a/libmain.so"; then
+          echo "ERRO: lib/arm64-v8a/libmain.so não está no APK"
+          echo "== .so gerados no build =="
+          find "$GITHUB_WORKSPACE/projeto" -name "*.so" || true
+          exit 1
+        fi
+
+        if ! echo "$LIST" | grep -q "assets/smb.nes"; then
+          echo "ERRO: assets/smb.nes não está no APK"
+          exit 1
+        fi
+
+        echo "OK: libmain.so e assets/smb.nes estão no APK"
+
     - name: Salvar APK
       uses: actions/upload-artifact@v4
       with:
         name: Meu-APK-do-Mario
         path: projeto/com.infinix.smbvanilla/app/build/outputs/apk/debug/app-debug.apk
+        if-no-files-found: error
