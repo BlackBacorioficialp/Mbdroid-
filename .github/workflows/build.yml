@@ -13,41 +13,10 @@ jobs:
     - name: Checkout do Código
       uses: actions/checkout@v4
 
-    - name: Instalar Bibliotecas e Dependências do Sistema
+    - name: Descompactar Projeto
       run: |
-        sudo apt-get update
-        sudo apt-get install -y unzip cmake ninja-build build-essential git wget libsdl2-dev
-
-    - name: Preparar Projeto (Descompactar e Corrigir Caminhos)
-      run: |
-        # Verifica se a pasta app já está solta na raiz
-        if [ ! -d "app" ]; then
-          echo "Descompactando SMBVanilla2_Project.zip..."
-          unzip -q SMBVanilla2_Project.zip || true
-          
-          # Procura a pasta que foi criada e move TUDO dela para a raiz
-          for d in */; do
-            if [ -f "${d}gradlew" ] || [ -f "${d}settings.gradle" ]; then
-              echo "Movendo arquivos de $d para a raiz..."
-              mv "${d}"* . || true
-              mv "${d}".* . 2>/dev/null || true
-              rmdir "${d}" || true
-              break
-            fi
-          done
-        fi
-        
-        # Dá permissão de execução imediatamente após mover os arquivos
-        chmod +x ./gradlew || true
-        
-        echo "--- Arquivos na raiz atual ---"
-        ls -la
-
-    - name: Injetar a ROM nos Assets
-      run: |
-        mkdir -p app/src/main/assets
-        cp smb.nes app/src/main/assets/baserom.nes 
-        echo "ROM copiada com sucesso."
+        unzip -q projeto.zip
+        cd android-project
 
     - name: Configurar Java (JDK 17)
       uses: actions/setup-java@v4
@@ -58,15 +27,64 @@ jobs:
     - name: Configurar Android SDK e NDK
       uses: android-actions/setup-android@v3
       with:
-        packages: 'platforms;android-34 build-tools;34.0.0 ndk;26.1.10909125 cmake;3.22.1'
+        packages: 'platforms;android-34 build-tools;34.0.0 ndk;25.1.8937393 cmake;3.22.1'
 
-    - name: Dar permissão final e Compilar o APK
+    - name: Baixar Dependências e Corrigir Tudo Automaticamente
       run: |
-        chmod +x ./gradlew
+        cd android-project/app/jni/src
+        
+        # 1. Baixa o snesrecomp e joga dentro da pasta vazia
+        git clone https://github.com/mstan/snesrecomp.git temp_snes
+        cp -r temp_snes/* snesrecomp/
+        rm -rf temp_snes
+
+        # 2. Escreve o Android.mk principal automaticamente
+        cd ..
+        cat << 'EOF' > Android.mk
+LOCAL_PATH := $(call my-dir)
+
+# Compila o SDL
+include $(LOCAL_PATH)/SDL/Android.mk
+
+# Compila o Jogo do Mario
+include $(CLEAR_VARS)
+LOCAL_MODULE := main
+
+LOCAL_SRC_FILES := src/main.cpp \
+                   src/main.c \
+                   src/smw_00.c \
+                   src/smw_cpu_infra.c \
+                   src/smw_renderer.c \
+                   src/smw_renderer_hooks.c \
+                   src/smw_replay.c \
+                   src/smw_rtl.c \
+                   src/smw_spc_player.c \
+                   src/smw_video.c \
+                   src/coop_patch.c \
+                   src/gen_stubs.c \
+                   src/lua_fire_stream.c \
+                   $(wildcard $(LOCAL_PATH)/src/snesrecomp/*.c) \
+                   $(wildcard $(LOCAL_PATH)/src/snesrecomp/runner/src/*.c)
+
+LOCAL_C_INCLUDES := $(LOCAL_PATH)/SDL/include \
+                    $(LOCAL_PATH)/src \
+                    $(LOCAL_PATH)/src/snesrecomp \
+                    $(LOCAL_PATH)/src/snesrecomp/runner/include
+
+LOCAL_SHARED_LIBRARIES := SDL2
+LOCAL_LDLIBS := -llog -landroid -lGLESv1_CM -lGLESv2
+
+include $(BUILD_SHARED_LIBRARY)
+EOF
+
+    - name: Compilar o APK
+      run: |
+        cd android-project
+        chmod +x ./gradlew || true
         ./gradlew assembleDebug --no-daemon --stacktrace
 
     - name: Fazer Upload do APK
       uses: actions/upload-artifact@v4
       with:
-        name: SMB-Vanilla-Port
-        path: app/build/outputs/apk/debug/app-debug.apk
+        name: SMB-Port-Oficial
+        path: android-project/app/build/outputs/apk/debug/app-debug.apk
