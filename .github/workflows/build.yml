@@ -173,6 +173,16 @@ jobs:
         echo "== Android.mk final =="
         cat -n Android.mk
 
+    - name: Cache do Gradle
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ runner.os }}-${{ hashFiles('projeto/**/*.gradle', 'projeto/**/*.gradle.kts', 'projeto/**/gradle-wrapper.properties', 'projeto/**/gradle.properties') }}
+        restore-keys: |
+          gradle-${{ runner.os }}-
+
     - name: Incluir ROM nos assets
       run: |
         ASSETS="$GITHUB_WORKSPACE/projeto/com.infinix.smbvanilla/app/src/main/assets"
@@ -203,10 +213,28 @@ jobs:
         fi
         chmod +x gradlew
 
-        set -o pipefail
-        if ! ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then
+        # Sem isso, o bash para na primeira falha do gradlew e o retry nunca roda
+        set +e
+        SUCESSO=0
+        for TENTATIVA in 1 2 3; do
+          echo "===== Tentativa $TENTATIVA de 3 ====="
+          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle.log"
+          if [ "${PIPESTATUS[0]}" -eq 0 ]; then
+            SUCESSO=1
+            break
+          fi
+          # Só repete se a falha foi limite de requisições do Maven Central
+          if grep -q "status code 429" "$RUNNER_TEMP/gradle.log" && [ "$TENTATIVA" -lt 3 ]; then
+            echo "Maven Central respondeu 429 (muitas requisições). Esperando 180s..."
+            sleep 180
+            continue
+          fi
+          break
+        done
+
+        if [ "$SUCESSO" -ne 1 ]; then
           echo "===== ERROS DE COMPILAÇÃO ====="
-          grep -nE "error:|Error 1|undefined|What went wrong|FAILURE|Caused by|Could not|EvalIssue" "$RUNNER_TEMP/gradle.log" \
+          grep -nE "error:|Error 1|undefined|What went wrong|FAILURE|Caused by|Could not|EvalIssue|status code" "$RUNNER_TEMP/gradle.log" \
             | grep -v "ignoring invalid ABI" | head -n 80
           echo "===== ÚLTIMAS 80 LINHAS DO LOG ====="
           tail -n 80 "$RUNNER_TEMP/gradle.log"
