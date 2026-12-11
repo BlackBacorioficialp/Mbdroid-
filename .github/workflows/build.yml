@@ -33,18 +33,15 @@ jobs:
       run: |
         cd projeto/com.infinix.smbvanilla
         
-        # 1. O EXTERMÍNIO: Apaga todas as pastas de bibliotecas antigas e builds passados
         rm -rf app/src/main/jniLibs
         rm -rf app/jni/libs
         rm -rf app/jni/obj
         rm -rf app/build
         rm -rf build
         
-        # 2. Recria a estrutura do Android do zero
         mkdir -p app/src/main/jniLibs/arm64-v8a
         mkdir -p app/src/main/assets
         
-        # 3. Recria os arquivos de configuração do NDK do zero
         cd app/jni
         cat << 'EOF' > Android.mk
         LOCAL_PATH := $(call my-dir)
@@ -70,24 +67,17 @@ jobs:
         APP_STL := c++_shared
         EOF
 
-        # 4. Volta para a raiz do projeto Android
         cd ..
         cd ..
         
-        # 5. Copia a ROM para dentro do APK
         find . -name "smb.nes" -exec cp {} app/src/main/assets/ \;
 
     - name: Compilar Bibliotecas Nativas (A Prova de Falhas)
       run: |
         cd projeto/com.infinix.smbvanilla
-        
-        # Pega o caminho exato do NDK
         NDK_BUILD=$(ls -d $ANDROID_HOME/ndk/*/ndk-build | tail -n 1)
-        
-        # Compila e joga os arquivos .so direto para a pasta jniLibs
         $NDK_BUILD NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=app/jni/Android.mk NDK_APPLICATION_MK=app/jni/Application.mk NDK_OUT=./obj NDK_LIBS_OUT=./app/src/main/jniLibs
         
-        # Verificação de segurança: lista o que foi gerado
         echo "=== BIBLIOTECAS GERADAS ==="
         ls -la app/src/main/jniLibs/arm64-v8a/
 
@@ -95,13 +85,12 @@ jobs:
       run: |
         cd projeto/com.infinix.smbvanilla
         
-        # Limpa configurações do Termux
         sed -i '/android.aapt2FromMavenOverride/d' gradle.properties
         echo "sdk.dir=$ANDROID_HOME" > local.properties
         
-        # Adiciona as travas de segurança no build.gradle (apenas 1 vez)
+        # A CORREÇÃO FINAL: Adiciona o pickFirst para a libc++_shared.so
         if ! grep -q "useLegacyPackaging" app/build.gradle; then
-          sed -i '/android {/a \    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n            pickFirst "lib/arm64-v8a/libSDL2.so"\n            pickFirst "lib/arm64-v8a/libmain.so"\n        }\n    }' app/build.gradle
+          sed -i '/android {/a \    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n            pickFirst "lib/arm64-v8a/libSDL2.so"\n            pickFirst "lib/arm64-v8a/libmain.so"\n            pickFirst "lib/arm64-v8a/libc++_shared.so"\n        }\n    }' app/build.gradle
         fi
         
         chmod +x gradlew
