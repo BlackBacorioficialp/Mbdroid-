@@ -20,27 +20,27 @@ jobs:
 
     - name: Preparar Projeto (Descompactar e Corrigir Caminhos)
       run: |
+        # Verifica se a pasta app já está solta na raiz
         if [ ! -d "app" ]; then
           echo "Descompactando SMBVanilla2_Project.zip..."
-          unzip -q SMBVanilla2_Project.zip
+          unzip -q SMBVanilla2_Project.zip || true
           
-          # Move TUDO (incluindo arquivos ocultos como .gradle) para a raiz
-          if [ -d "SMBVanilla2_Project" ]; then
-            echo "Movendo arquivos da subpasta para a raiz..."
-            mv SMBVanilla2_Project/* .
-            mv SMBVanilla2_Project/.* . 2>/dev/null || true
-            rmdir SMBVanilla2_Project 2>/dev/null || true
-          fi
-          
-          # Segurança extra: busca o gradlew e a pasta .gradle em qualquer subpasta
-          find . -mindepth 2 -name "gradlew" -exec mv {} . \;
-          find . -mindepth 2 -name ".gradle" -exec mv {} . \;
+          # Procura a pasta que foi criada e move TUDO dela para a raiz
+          for d in */; do
+            if [ -f "${d}gradlew" ] || [ -f "${d}settings.gradle" ]; then
+              echo "Movendo arquivos de $d para a raiz..."
+              mv "${d}"* . || true
+              mv "${d}".* . 2>/dev/null || true
+              rmdir "${d}" || true
+              break
+            fi
+          done
         fi
         
         # Dá permissão de execução imediatamente após mover os arquivos
         chmod +x ./gradlew || true
         
-        echo "Arquivos na raiz atual:"
+        echo "--- Arquivos na raiz atual ---"
         ls -la
 
     - name: Injetar a ROM nos Assets
@@ -62,10 +62,7 @@ jobs:
 
     - name: Dar permissão final e Compilar o APK
       run: |
-        # Permissão de novo por garantia
         chmod +x ./gradlew
-        
-        # Compilando
         ./gradlew assembleDebug --no-daemon --stacktrace
 
     - name: Fazer Upload do APK
