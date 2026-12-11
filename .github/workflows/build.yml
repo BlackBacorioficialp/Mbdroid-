@@ -14,46 +14,57 @@ jobs:
         
     - name: Configurar Android SDK
       uses: android-actions/setup-android@v4.0.4
+      with:
+        packages: ''
 
     - name: Extrair Projeto
       run: unzip SMBVanilla_Project.zip -d projeto
 
-    - name: Baixar código original do Mario
+    - name: Baixar código original do Mario e preparar
       run: |
         git clone https://github.com/nukep/SMB-Vanilla.git repo_original
         cd projeto/com.infinix.smbvanilla
+        
+        # Substitui a pasta src inteira pela original
         rm -rf app/jni/src
         cp -r ../../repo_original/src app/jni/
+        
+        # Renomeia o arquivo principal para o nome que o Android.mk espera
         mv app/jni/src/platform/main_sdl.c app/jni/src/main.cpp
 
-    - name: CORRIGIR Android.mk para gerar libmain.so
-      run: |
-        cd projeto/com.infinix.smbvanilla/app/jni
-        # MUDA DE ESTÁTICA PARA COMPARTILHADA
-        sed -i 's/include \$(BUILD_STATIC_LIBRARY)/include \$(BUILD_SHARED_LIBRARY)/g' Android.mk
-        # DEFINE O NOME DO MÓDULO COMO main
-        sed -i 's/LOCAL_MODULE.*/LOCAL_MODULE := main/' Android.mk
-
-    - name: Corrigir build.gradle (useLegacyPackaging)
-      run: |
-        cd projeto/com.infinix.smbvanilla/app
-        sed -i '/android {/a \    packagingOptions {\n        jniLibs {\n            useLegacyPackaging true\n        }\n    }' build.gradle
-
-    - name: Preparar pasta assets
-      run: |
-        cd projeto/com.infinix.smbvanilla/app/src/main
-        mkdir -p assets
-
-    - name: Limpar e compilar
+    - name: Forçar geração e empacotamento correto da libmain.so
       run: |
         cd projeto/com.infinix.smbvanilla
+        
+        # 1. Garante que o Android.mk gere uma biblioteca COMPARTILHADA (.so)
+        sed -i 's/BUILD_STATIC_LIBRARY/BUILD_SHARED_LIBRARY/g' app/jni/Android.mk
+        sed -i 's/LOCAL_MODULE := .*/LOCAL_MODULE := main/g' app/jni/Android.mk
+        
+        # 2. Força o Gradle a NÃO compactar a .so no APK
+        sed -i '/android {/a \    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }' app/build.gradle
+        
+        # 3. Gera a libmain.so manualmente para garantir que ela exista
+        # Usa o ndk-build do SDK configurado
+        $ANDROID_HOME/ndk/*/ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=app/jni/Android.mk NDK_APPLICATION_MK=app/jni/Application.mk NDK_OUT=./obj NDK_LIBS_OUT=./libs
+        
+        # 4. Copia a libmain.so gerada para a pasta jniLibs (onde o Android a encontra)
+        mkdir -p app/src/main/jniLibs/arm64-v8a
+        cp libs/arm64-v8a/libmain.so app/src/main/jniLibs/arm64-v8a/ || echo "AVISO: libmain.so não encontrada em libs/arm64-v8a"
+        
+        # 5. Copia a ROM para a pasta assets para ir dentro do APK
+        mkdir -p app/src/main/assets
+        find . -name "smb.nes" -exec cp {} app/src/main/assets/ \;
+
+    - name: Compilar com Gradle
+      run: |
+        cd projeto/com.infinix.smbvanilla
+        sed -i '/android.aapt2FromMavenOverride/d' gradle.properties
         echo "sdk.dir=$ANDROID_HOME" > local.properties
         chmod +x gradlew
-        ./gradlew clean assembleDebug --no-daemon
+        ./gradlew assembleDebug --no-daemon
         
     - name: Salvar APK
       uses: actions/upload-artifact@v4
       with:
         name: Meu-APK-do-Mario
         path: projeto/com.infinix.smbvanilla/app/build/outputs/apk/debug/app-debug.apk
-        
